@@ -234,14 +234,14 @@ mod py_str {
         })
     }
 
-    pub fn one_encoding(obj: &Bound<'_, PyAny>) -> PyResult<String> {
-        one(obj, "encoding")
+    pub fn optional_encoding(obj: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
+        optional(obj, "encoding")
     }
 }
 
 fn decode_inner(
     body: Bound<'_, PyAny>,
-    encoding: String,
+    encoding: Option<String>,
     depth: Option<i64>,
 ) -> Result<Vec<u8>, String> {
     let body: Vec<u8> = crate::pyconv::FromPy::from_py(&body)?;
@@ -255,7 +255,7 @@ fn decode_inner(
 fn decode(
     py: Python<'_>,
     body: Bound<'_, PyAny>,
-    #[pyo3(from_py_with = crate::py_str::one_encoding)] encoding: String,
+    #[pyo3(from_py_with = crate::py_str::optional_encoding)] encoding: Option<String>,
     depth: Option<i64>,
 ) -> PyResult<Py<PyAny>> {
     decode_inner(body, encoding, depth)

@@ -385,3 +385,21 @@ class ResponseCache:
     # ── TTL policy ────────────────────────────────────────────────────
 
     parse_ttl = staticmethod(parse_ttl)
+
+
+try:
+    if not os.environ.get("ARAS_NO_RUST"):
+        from cache_rs import (  # type: ignore[import-not-found]
+            is_cacheable_status as _rs_is_cacheable_status,
+            parse_ttl as _rs_parse_ttl,
+            response_status as _rs_response_status,
+            strip_uncacheable_headers as _rs_strip_uncacheable_headers,
+        )
+        response_status = _rs_response_status  # noqa: F811
+        is_cacheable_status = _rs_is_cacheable_status  # noqa: F811
+        strip_uncacheable_headers = _rs_strip_uncacheable_headers  # noqa: F811
+        parse_ttl = _rs_parse_ttl  # noqa: F811
+        ResponseCache.parse_ttl = staticmethod(parse_ttl)
+except ImportError:
+    pass
+

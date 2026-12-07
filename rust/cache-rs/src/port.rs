@@ -62,15 +62,7 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
 
 /// `int(bytes)`: the canonical decimal text of the value, `None` where Python raises.
 fn py_int_text(raw: &[u8]) -> Option<String> {
-    let start = raw
-        .iter()
-        .position(|&b| !is_ascii_ws(b))
-        .unwrap_or(raw.len());
-    let end = raw
-        .iter()
-        .rposition(|&b| !is_ascii_ws(b))
-        .map_or(start, |i| i + 1);
-    let mut s = raw.get(start..end)?;
+    let mut s = trim_py_bytes(raw);
     let negative = s.first() == Some(&b'-');
     if matches!(s.first(), Some(b'-' | b'+')) {
         s = s.get(1..)?;
@@ -148,7 +140,11 @@ pub fn strip_uncacheable_headers(raw_response: Vec<u8>) -> Result<Vec<u8>, Strin
         rest = next;
         if !first {
             let name = line.split(|&b| b == b':').next().unwrap_or_default();
-            if STRIP_ON_STORE.contains(&trim_py_bytes(name).to_ascii_lowercase().as_slice()) {
+            let trimmed = trim_py_bytes(name);
+            if STRIP_ON_STORE
+                .iter()
+                .any(|&h| trimmed.eq_ignore_ascii_case(h))
+            {
                 continue;
             }
             out.extend_from_slice(b"\r\n");
@@ -161,59 +157,61 @@ pub fn strip_uncacheable_headers(raw_response: Vec<u8>) -> Result<Vec<u8>, Strin
 }
 
 /// `max-age=(\d+)` over the lower-cased header: the number as `min(n, CACHE_TTL_MAX)`.
-fn max_age(hdr: &[char]) -> Option<Result<i64, String>> {
-    const KEY: [char; 8] = ['m', 'a', 'x', '-', 'a', 'g', 'e', '='];
-    let mut i = 0;
-    while i + KEY.len() <= hdr.len() {
-        if hdr[i..i + KEY.len()] == KEY {
-            let from = i + KEY.len();
-            let digits: Vec<u32> = hdr[from..].iter().map_while(|&c| digit_value(c)).collect();
-            if !digits.is_empty() {
-                if digits.len() > MAX_STR_DIGITS {
-                    return Some(Err(format!(
-                        "ValueError: Exceeds the limit ({MAX_STR_DIGITS} digits) for integer string \
-                         conversion: value has {} digits; use sys.set_int_max_str_digits() to \
-                         increase the limit",
-                        digits.len()
-                    )));
-                }
-                let n = digits.iter().fold(0i64, |acc, &d| {
-                    acc.saturating_mul(10)
-                        .saturating_add(i64::from(d))
-                        .min(CACHE_TTL_MAX)
-                });
-                return Some(Ok(n));
-            }
+fn max_age(hdr: &str) -> Option<Result<i64, String>> {
+    const KEY: &str = "max-age=";
+    let mut pos = 0;
+    while let Some(idx) = hdr[pos..].find(KEY) {
+        let from = pos + idx + KEY.len();
+        let mut count = 0usize;
+        let mut n = 0i64;
+        for d in hdr[from..].chars().map_while(digit_value) {
+            count += 1;
+            n = n
+                .saturating_mul(10)
+                .saturating_add(i64::from(d))
+                .min(CACHE_TTL_MAX);
         }
-        i += 1;
+        if count > 0 {
+            if count > MAX_STR_DIGITS {
+                return Some(Err(format!(
+                    "ValueError: Exceeds the limit ({MAX_STR_DIGITS} digits) for integer string \
+                     conversion: value has {count} digits; use sys.set_int_max_str_digits() to \
+                     increase the limit"
+                )));
+            }
+            return Some(Ok(n));
+        }
+        pos = from;
     }
     None
 }
 
 /// `content-type:\s*([^\r\n]+)`: the captured value, for the leftmost match.
-fn content_type(hdr: &[char]) -> Option<String> {
-    const KEY: [char; 13] = [
-        'c', 'o', 'n', 't', 'e', 'n', 't', '-', 't', 'y', 'p', 'e', ':',
-    ];
-    let mut i = 0;
-    while i + KEY.len() <= hdr.len() {
-        if hdr[i..i + KEY.len()] == KEY {
-            let from = i + KEY.len();
-            let ws = hdr[from..].iter().take_while(|&&c| is_py_space(c)).count();
-            // `\s*` is greedy and gives characters back until `[^\r\n]+` can match.
-            for take in (0..=ws).rev() {
-                let at = from + take;
-                if hdr.get(at).is_some_and(|&c| c != '\r' && c != '\n') {
-                    return Some(
-                        hdr[at..]
-                            .iter()
-                            .take_while(|&&c| c != '\r' && c != '\n')
-                            .collect(),
-                    );
-                }
-            }
+fn content_type(hdr: &str) -> Option<&str> {
+    const KEY: &str = "content-type:";
+    let mut pos = 0;
+    while let Some(idx) = hdr[pos..].find(KEY) {
+        let from = pos + idx + KEY.len();
+        let rest = &hdr[from..];
+        let ws_len = rest
+            .char_indices()
+            .find(|&(_, c)| !is_py_space(c))
+            .map_or(rest.len(), |(i, _)| i);
+        let tail = &rest[ws_len..];
+        if let Some(first) = tail.chars().next()
+            && first != '\r'
+            && first != '\n'
+        {
+            return Some(tail.split(['\r', '\n']).next().unwrap_or_default());
         }
-        i += 1;
+        // `\s*` is greedy and gives characters back until `[^\r\n]+` can match.
+        if let Some((rel, _)) = rest[..ws_len]
+            .char_indices()
+            .rfind(|&(_, c)| c != '\r' && c != '\n')
+        {
+            return Some(rest[rel..].split(['\r', '\n']).next().unwrap_or_default());
+        }
+        pos = from;
     }
     None
 }
@@ -230,15 +228,14 @@ pub fn parse_ttl(raw_response: Vec<u8>, url: String) -> Result<i64, String> {
     if hdr.contains("no-store") || hdr.contains("private") {
         return Ok(0);
     }
-    let chars: Vec<char> = hdr.chars().collect();
-    if let Some(age) = max_age(&chars) {
+    if let Some(age) = max_age(&hdr) {
         return age;
     }
     let path = url.split('?').next().unwrap_or_default().to_lowercase();
     if STATIC_EXTS.iter().any(|ext| path.ends_with(ext)) {
         return Ok(CACHE_TTL_STATIC_LONG);
     }
-    let ct = content_type(&chars).unwrap_or_default();
+    let ct = content_type(&hdr).unwrap_or_default();
     if ct.contains("image/") || ct.contains("font/") {
         return Ok(CACHE_TTL_STATIC_LONG);
     }

@@ -6,15 +6,15 @@
 | --- | --- |
 | Unit | `engine/codec.py` (Python) |
 | Comparison | exact |
-| Recorded cases matched | 557 / 557 |
-| Speedup, call included | 1.5x (geometric mean) |
-| Fallback to the original | 0.0% (0 of 557 recorded cases) |
+| Recorded cases matched | 559 / 559 |
+| Speedup, call included | 1.0x (geometric mean) |
+| Fallback to the original | 0.0% (0 of 559 recorded cases) |
 | Switched on | off |
 | End state | not chosen |
 
 | Function | Cases | Original per call | Rust per call | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| `decode` | 557 | 3.1 µs | 2.0 µs | 1.5x |
+| `decode` | 559 | 1.9 µs | 1.8 µs | 1.0x |
 
 ### Kept in Python
 

@@ -6,18 +6,18 @@
 | --- | --- |
 | Unit | `engine/cache.py` (Python) |
 | Comparison | exact |
-| Recorded cases matched | 3099 / 3099 |
-| Speedup, call included | 1.8x (geometric mean) |
-| Fallback to the original | 0.0% (0 of 3099 recorded cases) |
+| Recorded cases matched | 3213 / 3213 |
+| Speedup, call included | 1.0x slower (geometric mean) |
+| Fallback to the original | 0.0% (0 of 3213 recorded cases) |
 | Switched on | off |
 | End state | bindings: the bindings stay as public API: version and document them |
 
 | Function | Cases | Original per call | Rust per call | Speedup |
 | --- | ---: | ---: | ---: | ---: |
-| `response_status` | 396 | 770 ns | 632 ns | 1.2x |
-| `is_cacheable_status` | 391 | 792 ns | 204 ns | 3.9x |
-| `strip_uncacheable_headers` | 505 | 358 ns | 244 ns | 1.5x |
-| `parse_ttl` | 1807 | 1.8 µs | 1.2 µs | 1.6x |
+| `response_status` | 390 | 414 ns | 395 ns | 1.0x |
+| `is_cacheable_status` | 385 | 161 ns | 162 ns | 1.0x slower |
+| `strip_uncacheable_headers` | 526 | 143 ns | 146 ns | 1.0x slower |
+| `parse_ttl` | 1912 | 301 ns | 310 ns | 1.0x slower |
 
 ### Kept in Python
 

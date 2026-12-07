@@ -189,8 +189,16 @@ fn decode_inner(body: Vec<u8>, encoding: &str, depth: i64) -> Vec<u8> {
 /// Port of `decode` (`engine/codec.py:57`).
 ///
 /// `depth` defaults to `_MAX_LAYERS` in the source.
-pub fn decode(body: Vec<u8>, encoding: String, depth: Option<i64>) -> Result<Vec<u8>, String> {
-    Ok(decode_inner(body, &encoding, depth.unwrap_or(MAX_LAYERS)))
+pub fn decode(
+    body: Vec<u8>,
+    encoding: Option<String>,
+    depth: Option<i64>,
+) -> Result<Vec<u8>, String> {
+    Ok(decode_inner(
+        body,
+        encoding.as_deref().unwrap_or(""),
+        depth.unwrap_or(MAX_LAYERS),
+    ))
 }
 
 #[cfg(test)]
@@ -200,16 +208,17 @@ mod tests {
     #[test]
     fn passthrough_cases() {
         assert_eq!(
-            decode(b"data".to_vec(), "brMadness".into(), None),
+            decode(b"data".to_vec(), Some("brMadness".into()), None),
             Ok(b"data".to_vec())
         );
-        assert_eq!(decode(vec![], "gzip".into(), None), Ok(vec![]));
+        assert_eq!(decode(b"data".to_vec(), None, None), Ok(b"data".to_vec()));
+        assert_eq!(decode(vec![], Some("gzip".into()), None), Ok(vec![]));
         assert_eq!(
-            decode(b"x".to_vec(), " Identity ".into(), None),
+            decode(b"x".to_vec(), Some(" Identity ".into()), None),
             Ok(b"x".to_vec())
         );
         assert_eq!(
-            decode(b"\x00\xff not gzip".to_vec(), "gzip".into(), None),
+            decode(b"\x00\xff not gzip".to_vec(), Some("gzip".into()), None),
             Ok(b"\x00\xff not gzip".to_vec())
         );
     }
@@ -218,13 +227,16 @@ mod tests {
     fn raw_deflate_fallback() {
         // raw deflate of "abc"
         let raw = vec![0x4b, 0x4c, 0x4a, 0x06, 0x00];
-        assert_eq!(decode(raw, "deflate".into(), None), Ok(b"abc".to_vec()));
+        assert_eq!(
+            decode(raw, Some("deflate".into()), None),
+            Ok(b"abc".to_vec())
+        );
     }
 
     #[test]
     fn depth_cap_passes_through() {
         assert_eq!(
-            decode(b"x".to_vec(), "gzip, gzip, gzip".into(), Some(2)),
+            decode(b"x".to_vec(), Some("gzip, gzip, gzip".into()), Some(2)),
             Ok(b"x".to_vec())
         );
     }
@@ -241,6 +253,6 @@ mod tests {
         let mut e = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         assert!(e.write_all(&payload).is_ok());
         let z = e.finish().unwrap_or_default();
-        assert_eq!(decode(z, "deflate".into(), None), Ok(payload));
+        assert_eq!(decode(z, Some("deflate".into()), None), Ok(payload));
     }
 }
