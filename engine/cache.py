@@ -115,6 +115,52 @@ def strip_uncacheable_headers(raw_response: bytes) -> bytes:
     return b"\r\n".join(kept) + body
 
 
+def parse_ttl(raw_response: bytes, url: str) -> int:
+    """Determine cache TTL from response headers and URL."""
+    hdr_end = raw_response.find(b"\r\n\r\n")
+    if hdr_end < 0:
+        return 0
+    hdr = raw_response[:hdr_end].decode(errors="replace").lower()
+
+    # Don't cache errors, partials or non-200 of any kind.
+    if not is_cacheable_status(raw_response):
+        return 0
+    # ``no-store`` is absolute. ``private`` excludes shared caches, and
+    # this one is shared the moment lan_sharing is on, so honour it.
+    #
+    # Set-Cookie used to be treated the same way, and it cost most of the
+    # cache: CDNs routinely staple an analytics or consent cookie onto
+    # static assets — Wikipedia sends one with a PNG that is otherwise
+    # marked immutable for a year — so nearly every image and font was
+    # refused. Those responses are cacheable; what must not be reused is
+    # the cookie, so it is stripped from the stored copy instead
+    # (see :func:`strip_uncacheable_headers`).
+    if "no-store" in hdr or "private" in hdr:
+        return 0
+
+    # Explicit max-age
+    m = re.search(r"max-age=(\d+)", hdr)
+    if m:
+        return min(int(m.group(1)), CACHE_TTL_MAX)
+
+    # Heuristic by content type / extension
+    path = url.split("?")[0].lower()
+    for ext in STATIC_EXTS:
+        if path.endswith(ext):
+            return CACHE_TTL_STATIC_LONG
+
+    ct_m = re.search(r"content-type:\s*([^\r\n]+)", hdr)
+    ct = ct_m.group(1) if ct_m else ""
+    if "image/" in ct or "font/" in ct:
+        return CACHE_TTL_STATIC_LONG
+    if "text/css" in ct or "javascript" in ct:
+        return CACHE_TTL_STATIC_MED
+    if "text/html" in ct or "application/json" in ct:
+        return 0  # don't cache dynamic content by default
+
+    return 0
+
+
 class ResponseCache:
     """Bounded LRU over raw HTTP responses, optionally backed by disk."""
 
@@ -338,48 +384,4 @@ class ResponseCache:
 
     # ── TTL policy ────────────────────────────────────────────────────
 
-    @staticmethod
-    def parse_ttl(raw_response: bytes, url: str) -> int:
-        """Determine cache TTL from response headers and URL."""
-        hdr_end = raw_response.find(b"\r\n\r\n")
-        if hdr_end < 0:
-            return 0
-        hdr = raw_response[:hdr_end].decode(errors="replace").lower()
-
-        # Don't cache errors, partials or non-200 of any kind.
-        if not is_cacheable_status(raw_response):
-            return 0
-        # ``no-store`` is absolute. ``private`` excludes shared caches, and
-        # this one is shared the moment lan_sharing is on, so honour it.
-        #
-        # Set-Cookie used to be treated the same way, and it cost most of the
-        # cache: CDNs routinely staple an analytics or consent cookie onto
-        # static assets — Wikipedia sends one with a PNG that is otherwise
-        # marked immutable for a year — so nearly every image and font was
-        # refused. Those responses are cacheable; what must not be reused is
-        # the cookie, so it is stripped from the stored copy instead
-        # (see :func:`strip_uncacheable_headers`).
-        if "no-store" in hdr or "private" in hdr:
-            return 0
-
-        # Explicit max-age
-        m = re.search(r"max-age=(\d+)", hdr)
-        if m:
-            return min(int(m.group(1)), CACHE_TTL_MAX)
-
-        # Heuristic by content type / extension
-        path = url.split("?")[0].lower()
-        for ext in STATIC_EXTS:
-            if path.endswith(ext):
-                return CACHE_TTL_STATIC_LONG
-
-        ct_m = re.search(r"content-type:\s*([^\r\n]+)", hdr)
-        ct = ct_m.group(1) if ct_m else ""
-        if "image/" in ct or "font/" in ct:
-            return CACHE_TTL_STATIC_LONG
-        if "text/css" in ct or "javascript" in ct:
-            return CACHE_TTL_STATIC_MED
-        if "text/html" in ct or "application/json" in ct:
-            return 0  # don't cache dynamic content by default
-
-        return 0
+    parse_ttl = staticmethod(parse_ttl)
